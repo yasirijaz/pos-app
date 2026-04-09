@@ -27,9 +27,11 @@ async function askBuildConfig() {
   try {
     output.write('\nBuild license configuration.\n')
     const staticLicenseKey = (await rl.question('Static license key for this build: ')).trim()
+    const updateRepo = (await rl.question('GitHub repo for updates (owner/repo, optional): ')).trim()
     if (!staticLicenseKey) throw new Error('Static license key is required')
     return {
       APP_STATIC_LICENSE_KEY: staticLicenseKey,
+      APP_UPDATE_REPO: updateRepo,
     }
   } finally {
     rl.close()

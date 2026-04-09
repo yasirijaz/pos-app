@@ -12,10 +12,14 @@ import Profile from './pages/Profile'
 import { getSyncStatus, SyncStatus } from './api/sync'
 import AuthPage from './pages/AuthPage'
 import { AuthState, getAuthState, logout } from './api/auth'
+import { checkForUpdates } from './api/update'
 
 function AppLayout({ businessName, onLogout }: { businessName: string; onLogout: () => void }) {
   const location = useLocation()
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
+  const [checkingUpdates, setCheckingUpdates] = useState(false)
+  const [updateText, setUpdateText] = useState('')
+  const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
   const currentTitle =
     location.pathname === '/'
       ? 'Dashboard'
@@ -58,6 +62,29 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
       : 'Offline'
     : 'Offline'
 
+  const handleCheckUpdates = async () => {
+    setCheckingUpdates(true)
+    setUpdateText('')
+    setDownloadUrl(null)
+    try {
+      const status = await checkForUpdates()
+      setUpdateText(status.message)
+      setDownloadUrl(
+        status.has_update && status.release_url ? status.release_url : null,
+      )
+    } catch (error) {
+      setUpdateText(String(error))
+    } finally {
+      setCheckingUpdates(false)
+    }
+  }
+
+  const handleDownloadUpdate = () => {
+    if (downloadUrl) {
+      window.open(downloadUrl, '_blank')
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -85,10 +112,41 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
             <p className="topbar-subtitle">Modern POS workspace</p>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <button
+              className="button secondary"
+              style={{ width: 'auto' }}
+              onClick={handleCheckUpdates}
+              disabled={checkingUpdates}
+            >
+              {checkingUpdates ? 'Checking...' : 'Check Updates'}
+            </button>
             <div className="topbar-badge">{syncText}</div>
             <button className="button secondary" style={{ width: 'auto' }} onClick={onLogout}>Logout</button>
           </div>
         </header>
+        {updateText ? (
+          <div
+            style={{
+              marginBottom: '0.8rem',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              alignItems: 'center',
+            }}
+          >
+            <span className="pill info">{updateText}</span>
+            {downloadUrl ? (
+              <button
+                type="button"
+                className="button"
+                style={{ width: 'auto', padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
+                onClick={handleDownloadUpdate}
+              >
+                Download update
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         <Outlet />
       </main>
     </div>
@@ -98,7 +156,14 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
 function App() {
   const [authState, setAuthState] = useState<AuthState | null>(null)
 
-  const loadAuthState = () => getAuthState().then(setAuthState).catch(() => setAuthState(null))
+  const loadAuthState = async () => {
+    try {
+      const state = await getAuthState()
+      setAuthState(state)
+    } catch {
+      setAuthState(null)
+    }
+  }
 
   useEffect(() => {
     loadAuthState()
@@ -106,7 +171,7 @@ function App() {
 
   const handleLogout = async () => {
     await logout()
-    loadAuthState()
+    await loadAuthState()
   }
 
   if (!authState) {

@@ -70,6 +70,16 @@ struct SyncStatus {
 }
 
 #[derive(Serialize, Deserialize)]
+struct UpdateStatus {
+    enabled: bool,
+    current_version: String,
+    latest_version: Option<String>,
+    has_update: bool,
+    release_url: Option<String>,
+    message: String,
+}
+
+#[derive(Serialize, Deserialize)]
 struct AuthState {
     needs_setup: bool,
     is_logged_in: bool,
@@ -922,6 +932,93 @@ struct OnlineLicenseResponse {
     features: Option<serde_json::Value>,
 }
 
+#[derive(Deserialize)]
+struct GithubReleaseResponse {
+    tag_name: Option<String>,
+    html_url: Option<String>,
+}
+
+fn parse_version_numbers(value: &str) -> Vec<i32> {
+    let cleaned = value.trim().trim_start_matches('v');
+    cleaned
+        .split('.')
+        .map(|part| part.parse::<i32>().unwrap_or(0))
+        .collect()
+}
+
+fn is_newer_version(current: &str, latest: &str) -> bool {
+    let mut current_parts = parse_version_numbers(current);
+    let mut latest_parts = parse_version_numbers(latest);
+    let max_len = current_parts.len().max(latest_parts.len());
+    current_parts.resize(max_len, 0);
+    latest_parts.resize(max_len, 0);
+    latest_parts > current_parts
+}
+
+#[tauri::command]
+fn check_for_updates() -> Result<UpdateStatus, String> {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let repo = option_env!("APP_UPDATE_REPO").unwrap_or("").trim().to_string();
+    if repo.is_empty() {
+        return Ok(UpdateStatus {
+            enabled: false,
+            current_version,
+            latest_version: None,
+            has_update: false,
+            release_url: None,
+            message: "Update check is not configured for this build".to_string(),
+        });
+    }
+
+    let endpoint = format!(
+        "https://api.github.com/repos/{}/releases/latest",
+        repo.trim_matches('/')
+    );
+    let client = Client::builder()
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = client
+        .get(endpoint)
+        .header("User-Agent", "pos-updater")
+        .send()
+        .map_err(|e| format!("Unable to check updates: {}", e))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Unable to check updates (status {})",
+            response.status()
+        ));
+    }
+
+    let release = response
+        .json::<GithubReleaseResponse>()
+        .map_err(|e| e.to_string())?;
+    let latest_version = release
+        .tag_name
+        .unwrap_or_default()
+        .trim()
+        .trim_start_matches('v')
+        .to_string();
+    if latest_version.is_empty() {
+        return Err("Latest release version is missing".to_string());
+    }
+    let has_update = is_newer_version(&current_version, &latest_version);
+    let message = if has_update {
+        format!("Update available: v{}", latest_version)
+    } else {
+        "You are using the latest version".to_string()
+    };
+
+    Ok(UpdateStatus {
+        enabled: true,
+        current_version,
+        latest_version: Some(latest_version),
+        has_update,
+        release_url: release.html_url,
+        message,
+    })
+}
+
 #[tauri::command]
 fn save_license_key(key: String) -> Result<License, String> {
     init_db().map_err(|e| e.to_string())?;
@@ -1163,6 +1260,7 @@ pub fn run() {
             save_license_key,
             get_license_info,
             set_api_base_url,
+            check_for_updates,
             sync_now,
             get_sync_status,
             export_backup,
