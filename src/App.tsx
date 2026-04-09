@@ -1,0 +1,138 @@
+import { BrowserRouter as Router, Link, Outlet, Routes, Route, useLocation } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import appLogo from '../src-tauri/icons/logo.png'
+import Dashboard from './pages/Dashboard'
+import Products from './pages/Products'
+import AddSale from './pages/AddSale'
+import VehicleHistory from './pages/VehicleHistory'
+import Sales from './pages/Sales'
+import LicensePage from './pages/License'
+import Brands from './pages/Brands'
+import Profile from './pages/Profile'
+import { getSyncStatus, SyncStatus } from './api/sync'
+import AuthPage from './pages/AuthPage'
+import { AuthState, getAuthState, logout } from './api/auth'
+
+function AppLayout({ businessName, onLogout }: { businessName: string; onLogout: () => void }) {
+  const location = useLocation()
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
+  const currentTitle =
+    location.pathname === '/'
+      ? 'Dashboard'
+      : location.pathname === '/products'
+      ? 'Products'
+      : location.pathname === '/sales'
+      ? 'Sales'
+      : location.pathname === '/brands'
+      ? 'Brands'
+      : location.pathname === '/license'
+      ? 'License'
+      : location.pathname === '/profile'
+      ? 'Profile'
+      : location.pathname === '/add-sale'
+      ? 'Add Sale'
+      : 'Vehicle History'
+
+  const navItems = [
+    { to: '/', label: 'Dashboard' },
+    { to: '/products', label: 'Products' },
+    { to: '/brands', label: 'Brands' },
+    { to: '/sales', label: 'Sales' },
+    { to: '/license', label: 'License' },
+    { to: '/profile', label: 'Profile' },
+    { to: '/vehicle-history', label: 'Vehicle History' },
+  ]
+
+  useEffect(() => {
+    const load = () => getSyncStatus().then(setSyncStatus).catch(() => setSyncStatus(null))
+    load()
+    const id = setInterval(load, 30000)
+    return () => clearInterval(id)
+  }, [])
+
+  const syncText = syncStatus
+    ? syncStatus.state === 'Syncing...'
+      ? 'Syncing...'
+      : syncStatus.last_synced_at
+      ? `Last synced: ${new Date(syncStatus.last_synced_at).toLocaleTimeString()}`
+      : 'Offline'
+    : 'Offline'
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand-wrap">
+          <img src={appLogo} alt="Business logo" className="brand-logo" />
+          <div className="brand">{businessName || 'POS Pro'}</div>
+        </div>
+        <p className="brand-sub">Fast retail operations</p>
+        <nav className="nav-links">
+          {navItems.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              className={location.pathname === item.to ? 'nav-link active' : 'nav-link'}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+      </aside>
+      <main className="main-content">
+        <header className="topbar">
+          <div>
+            <h2 className="topbar-title">{currentTitle}</h2>
+            <p className="topbar-subtitle">Modern POS workspace</p>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <div className="topbar-badge">{syncText}</div>
+            <button className="button secondary" style={{ width: 'auto' }} onClick={onLogout}>Logout</button>
+          </div>
+        </header>
+        <Outlet />
+      </main>
+    </div>
+  )
+}
+
+function App() {
+  const [authState, setAuthState] = useState<AuthState | null>(null)
+
+  const loadAuthState = () => getAuthState().then(setAuthState).catch(() => setAuthState(null))
+
+  useEffect(() => {
+    loadAuthState()
+  }, [])
+
+  const handleLogout = async () => {
+    await logout()
+    loadAuthState()
+  }
+
+  if (!authState) {
+    return <div className="card">Loading...</div>
+  }
+
+  if (!authState.is_logged_in) {
+    return <AuthPage authState={authState} onAuthed={loadAuthState} />
+  }
+
+  return (
+    <Router>
+      <Routes>
+        <Route element={<AppLayout businessName={authState.business_name} onLogout={handleLogout} />}>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/products" element={<Products />} />
+          <Route path="/brands" element={<Brands />} />
+          <Route path="/sales" element={<Sales />} />
+          <Route path="/license" element={<LicensePage />} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/add-sale" element={<AddSale />} />
+          <Route path="/vehicle-history" element={<VehicleHistory />} />
+        </Route>
+      </Routes>
+    </Router>
+  )
+}
+
+export default App
