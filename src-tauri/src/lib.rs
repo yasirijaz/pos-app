@@ -1140,6 +1140,7 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_auth_state,
+            activate_static_license,
             setup_first_user,
             login,
             logout,
