@@ -1,15 +1,30 @@
 {
   "name": "pos",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.0.1",
   "type": "module",
   "scripts": {
     "build": "tsc && vite build",
     "dev": "vite",
     "lint": "eslint src --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
-    "tauri": "node scripts/tauri-cli.mjs"
+    "tauri": "node scripts/tauri-cli.mjs",
+    "publish": "node scripts/publish.mjs"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yasirijaz/pos-app"
+  },
+  "author": {
+    "name": "Yasir Ijaz",
+    "email": "yasirijaz@gmail.com",
+    "url": "https://github.com/yasirijaz"
+  },
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/yasirijaz/pos-app/issues"
+  },
+  "homepage": "https://github.com/yasirijaz/pos-app#readme",
   "dependencies": {
     "@tauri-apps/api": "^1.5.3",
     "react": "^18.2.0",

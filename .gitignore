@@ -9,3 +9,9 @@ dist
 .env.test
 .env.production
 src-tauri/target
+src-tauri/pos.db
+
+# Local publish artifacts (GitHub Release hosts the MSI; do not commit installers)
+releases/*.msi
+
+publish.ps1

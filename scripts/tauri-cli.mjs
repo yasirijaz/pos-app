@@ -1,6 +1,4 @@
 import { spawn } from 'node:child_process'
-import { createInterface } from 'node:readline/promises'
-import { stdin as input, stdout as output } from 'node:process'
 import path from 'node:path'
 
 const args = process.argv.slice(2)
@@ -22,26 +20,17 @@ function runTauri(tauriArgs, extraEnv = {}) {
   })
 }
 
-async function askBuildConfig() {
-  const rl = createInterface({ input, output })
-  try {
-    output.write('\nBuild license configuration.\n')
-    const staticLicenseKey = (await rl.question('Static license key for this build: ')).trim()
-    const updateRepo = (await rl.question('GitHub repo for updates (owner/repo, optional): ')).trim()
-    if (!staticLicenseKey) throw new Error('Static license key is required')
-    return {
-      APP_STATIC_LICENSE_KEY: staticLicenseKey,
-      APP_UPDATE_REPO: updateRepo,
-    }
-  } finally {
-    rl.close()
+/** Optional: set APP_UPDATE_REPO=owner/repo (or full GitHub URL) when building for update checks */
+function buildEnv() {
+  const updateRepo = process.env.APP_UPDATE_REPO?.trim()
+  if (!updateRepo) {
+    return {}
   }
+  return { APP_UPDATE_REPO: updateRepo }
 }
 
 async function main() {
-  const isBuild = args[0] === 'build'
-  const env = isBuild ? await askBuildConfig() : {}
-  const code = await runTauri(args, env)
+  const code = await runTauri(args, buildEnv())
   process.exit(code)
 }
 

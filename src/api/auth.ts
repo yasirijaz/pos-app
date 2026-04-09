@@ -9,8 +9,8 @@ export interface AuthState {
 }
 
 export const getAuthState = () => invoke<AuthState>('get_auth_state')
-export const activateStaticLicense = (licenseKey: string) =>
-  invoke('activate_static_license', { licenseKey })
+export const activateLicense = (licenseKey: string) =>
+  invoke('activate_license', { licenseKey })
 export const setupFirstUser = (businessName: string, username: string, password: string) =>
   invoke('setup_first_user', { businessName, username, password })
 export const login = (username: string, password: string) => invoke('login', { username, password })

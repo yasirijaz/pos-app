@@ -703,11 +703,59 @@ fn get_business_name(conn: &Connection) -> Result<String> {
     Ok(value.unwrap_or_else(|| "POS Pro".to_string()))
 }
 
-fn build_static_license_key() -> String {
-    option_env!("APP_STATIC_LICENSE_KEY")
-        .unwrap_or("")
-        .trim()
-        .to_string()
+const LICENSE_VERIFY_URL: &str = "http://api.letscompare.pk/api/verify/license";
+
+fn verify_license_online(license_key: &str) -> Result<(), String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let body = json!({
+        "license_key": license_key,
+        "key": license_key,
+    });
+    let response = client
+        .post(LICENSE_VERIFY_URL)
+        .header("Accept", "application/json")
+        .json(&body)
+        .send()
+        .map_err(|e| format!("License verification failed: {}", e))?;
+
+    let status = response.status();
+    let text = response.text().unwrap_or_default();
+    if !status.is_success() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            let msg = v
+                .get("message")
+                .or_else(|| v.get("error"))
+                .and_then(|x| x.as_str());
+            if let Some(m) = msg {
+                return Err(m.to_string());
+            }
+        }
+        return Err(format!(
+            "License verification failed (HTTP {})",
+            status.as_u16()
+        ));
+    }
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Ok(());
+    };
+    let bad = v.get("valid").and_then(|x| x.as_bool()) == Some(false)
+        || v.get("success").and_then(|x| x.as_bool()) == Some(false)
+        || v.get("isValid").and_then(|x| x.as_bool()) == Some(false);
+    if bad {
+        let msg = v
+            .get("message")
+            .or_else(|| v.get("error"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("Invalid license key");
+        return Err(msg.to_string());
+    }
+    Ok(())
 }
 
 fn is_license_activated(conn: &Connection) -> Result<bool> {
@@ -740,8 +788,8 @@ fn get_auth_state() -> Result<AuthState, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     let business_name = get_business_name(&conn).map_err(|e| e.to_string())?;
-    let license_key = build_static_license_key();
-    let requires_license_activation = !license_key.is_empty() && !is_license_activated(&conn).map_err(|e| e.to_string())?;
+    let requires_license_activation = users_count == 0
+        && !is_license_activated(&conn).map_err(|e| e.to_string())?;
     Ok(AuthState {
         needs_setup: users_count == 0,
         is_logged_in: users_count > 0 && session_user.is_some(),
@@ -752,15 +800,13 @@ fn get_auth_state() -> Result<AuthState, String> {
 }
 
 #[tauri::command]
-fn activate_static_license(license_key: String) -> Result<(), String> {
+fn activate_license(license_key: String) -> Result<(), String> {
+    let key = license_key.trim();
+    if key.is_empty() {
+        return Err("License key is required".to_string());
+    }
+    verify_license_online(key)?;
     init_db().map_err(|e| e.to_string())?;
-    let static_key = build_static_license_key();
-    if static_key.is_empty() {
-        return Ok(());
-    }
-    if static_key != license_key.trim() {
-        return Err("Invalid license key".to_string());
-    }
     let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
     conn.execute(
         "INSERT INTO app_settings (key, value) VALUES ('license_activated', '1')
@@ -776,25 +822,22 @@ fn setup_first_user(business_name: String, username: String, password: String) -
     init_db().map_err(|e| e.to_string())?;
     let mut conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    let static_key = build_static_license_key();
-    if !static_key.is_empty() {
-        let activated: Option<String> = tx
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = 'license_activated'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if activated.unwrap_or_else(|| "0".to_string()) != "1" {
-            return Err("Activate license key before setup".to_string());
-        }
-    }
     let users_count: i32 = tx
         .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
         .map_err(|e| e.to_string())?;
     if users_count > 0 {
         return Err("Setup already completed".to_string());
+    }
+    let activated: Option<String> = tx
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = 'license_activated'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if activated.unwrap_or_else(|| "0".to_string()) != "1" {
+        return Err("Activate license key before setup".to_string());
     }
     let user = username.trim();
     let biz = business_name.trim();
@@ -955,6 +998,30 @@ fn is_newer_version(current: &str, latest: &str) -> bool {
     latest_parts > current_parts
 }
 
+/// Accepts `owner/repo` or a GitHub repo URL; returns `owner/repo` for the REST API.
+fn github_repo_slug(repo: &str) -> Option<String> {
+    let s = repo.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if !s.contains("://") {
+        let mut parts = s.split('/').filter(|p| !p.is_empty());
+        let owner = parts.next()?;
+        let name = parts.next()?;
+        let name = name.strip_suffix(".git").unwrap_or(name);
+        return Some(format!("{}/{}", owner, name));
+    }
+    let after_host = s
+        .split_once("github.com/")
+        .map(|(_, rest)| rest)
+        .or_else(|| s.split_once("github.com:").map(|(_, rest)| rest))?;
+    let mut parts = after_host.split('/').filter(|p| !p.is_empty());
+    let owner = parts.next()?;
+    let name = parts.next()?;
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    Some(format!("{}/{}", owner, name))
+}
+
 #[tauri::command]
 fn check_for_updates() -> Result<UpdateStatus, String> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
@@ -970,9 +1037,12 @@ fn check_for_updates() -> Result<UpdateStatus, String> {
         });
     }
 
+    let slug = github_repo_slug(&repo).ok_or_else(|| {
+        "Invalid APP_UPDATE_REPO: use owner/repo or a https://github.com/owner/repo URL".to_string()
+    })?;
     let endpoint = format!(
         "https://api.github.com/repos/{}/releases/latest",
-        repo.trim_matches('/')
+        slug
     );
     let client = Client::builder()
         .timeout(Duration::from_secs(6))
@@ -984,9 +1054,15 @@ fn check_for_updates() -> Result<UpdateStatus, String> {
         .send()
         .map_err(|e| format!("Unable to check updates: {}", e))?;
     if !response.status().is_success() {
+        let status = response.status();
+        let detail = if status.as_u16() == 404 {
+            " — publish at least one GitHub Release, or the repo may be private or missing"
+        } else {
+            ""
+        };
         return Err(format!(
-            "Unable to check updates (status {})",
-            response.status()
+            "Unable to check updates (status {}){}",
+            status, detail
         ));
     }
 
@@ -1237,7 +1313,7 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_auth_state,
-            activate_static_license,
+            activate_license,
             setup_first_user,
             login,
             logout,

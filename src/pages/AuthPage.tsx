@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { activateStaticLicense, AuthState, login, setupFirstUser } from '../api/auth'
+import { activateLicense, AuthState, login, setupFirstUser } from '../api/auth'
 import appLogo from '../../src-tauri/icons/logo.png'
 
 interface Props {
@@ -19,7 +19,7 @@ function AuthPage({ authState, onAuthed }: Props) {
 
   const handleActivateLicense = async () => {
     try {
-      await activateStaticLicense(licenseKey)
+      await activateLicense(licenseKey)
       setShowSetupAfterActivation(true)
       setMessage('')
       await onAuthed()
@@ -61,7 +61,7 @@ function AuthPage({ authState, onAuthed }: Props) {
         </h2>
         <p className="muted">
           {isLicenseStep
-            ? 'Enter the build license key to unlock this software.'
+            ? 'Enter your license key. It will be verified online before first-time setup.'
             : isSetupStep
             ? 'Set business name, email, and password for first-time use.'
             : 'Enter your credentials to access the software.'}
