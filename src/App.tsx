@@ -12,13 +12,19 @@ import Profile from './pages/Profile'
 import { getSyncStatus, SyncStatus } from './api/sync'
 import AuthPage from './pages/AuthPage'
 import { AuthState, getAuthState, logout } from './api/auth'
-import { checkForUpdates } from './api/update'
+import { checkForUpdates, getAppVersion, type UpdateStatus } from './api/update'
+
+type UpdateCheckState = {
+  version: string
+  status?: UpdateStatus
+  error?: string
+}
 
 function AppLayout({ businessName, onLogout }: { businessName: string; onLogout: () => void }) {
   const location = useLocation()
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
   const [checkingUpdates, setCheckingUpdates] = useState(false)
-  const [updateText, setUpdateText] = useState('')
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckState | null>(null)
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
   const currentTitle =
     location.pathname === '/'
@@ -64,16 +70,26 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
 
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true)
-    setUpdateText('')
+    setUpdateCheck(null)
     setDownloadUrl(null)
+    let version = ''
     try {
+      version = await getAppVersion()
+      setUpdateCheck({ version })
       const status = await checkForUpdates()
-      setUpdateText(status.message)
+      setUpdateCheck({ version, status })
       setDownloadUrl(
         status.has_update && status.release_url ? status.release_url : null,
       )
     } catch (error) {
-      setUpdateText(String(error))
+      if (!version) {
+        try {
+          version = await getAppVersion()
+        } catch {
+          version = ''
+        }
+      }
+      setUpdateCheck({ version, error: String(error) })
     } finally {
       setCheckingUpdates(false)
     }
@@ -124,7 +140,7 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
             <button className="button secondary" style={{ width: 'auto' }} onClick={onLogout}>Logout</button>
           </div>
         </header>
-        {updateText ? (
+        {updateCheck ? (
           <div
             style={{
               marginBottom: '0.8rem',
@@ -134,7 +150,23 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
               alignItems: 'center',
             }}
           >
-            <span className="pill info">{updateText}</span>
+            {updateCheck.version ? (
+              <span className="pill muted">This app: v{updateCheck.version}</span>
+            ) : null}
+            {checkingUpdates && !updateCheck.status && !updateCheck.error ? (
+              <span className="pill muted">Checking for updates…</span>
+            ) : null}
+            {updateCheck.status?.latest_version ? (
+              <span className="pill muted">
+                Latest release: v{updateCheck.status.latest_version}
+              </span>
+            ) : null}
+            {updateCheck.status ? (
+              <span className="pill info">{updateCheck.status.message}</span>
+            ) : null}
+            {updateCheck.error ? (
+              <span className="pill danger">{updateCheck.error}</span>
+            ) : null}
             {downloadUrl ? (
               <button
                 type="button"

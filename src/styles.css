@@ -293,6 +293,13 @@ body {
   border: 1px solid rgba(96, 165, 250, 0.35);
 }
 
+.pill.muted {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.15);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  font-weight: 500;
+}
+
 .row-selected {
   background: rgba(59, 130, 246, 0.16);
 }

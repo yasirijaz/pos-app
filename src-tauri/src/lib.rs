@@ -1,12 +1,12 @@
 use chrono::Utc;
 use reqwest::blocking::Client;
+use rusqlite::backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::Path;
-use std::thread;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -100,8 +100,34 @@ struct DashboardData {
     low_stock: Vec<Product>,
 }
 
+fn app_storage_dir() -> PathBuf {
+    let mut dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    dir.push("pos-app");
+    dir
+}
+
 fn get_db_path() -> String {
-    "pos.db".to_string()
+    let dir = app_storage_dir();
+    let _ = fs::create_dir_all(&dir);
+    let new_path = dir.join("pos.db");
+    if !new_path.exists() {
+        let legacy: Vec<PathBuf> = vec![
+            PathBuf::from("pos.db"),
+            std::env::current_dir()
+                .map(|d| d.join("pos.db"))
+                .unwrap_or_else(|_| PathBuf::from("pos.db")),
+            std::env::current_dir()
+                .map(|d| d.join("src-tauri").join("pos.db"))
+                .unwrap_or_else(|_| PathBuf::from("pos.db")),
+        ];
+        for leg in legacy {
+            if leg.exists() && leg.is_file() {
+                let _ = fs::copy(&leg, &new_path);
+                break;
+            }
+        }
+    }
+    new_path.to_string_lossy().into_owned()
 }
 
 fn migrate_with_uuid(conn: &Connection, table: &str) -> Result<()> {
@@ -213,6 +239,10 @@ fn init_settings(conn: &Connection) -> Result<()> {
         "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('license_activated', '0')",
         [],
     )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('backup_directory', '')",
+        [],
+    )?;
     Ok(())
 }
 
@@ -240,18 +270,8 @@ fn get_active_license(conn: &Connection) -> Result<Option<License>> {
     .optional()
 }
 
-fn license_can_sync(license: Option<License>) -> (bool, Option<String>) {
-    let Some(lic) = license else {
-        return (false, Some("No license".to_string()));
-    };
-    if lic.plan_type != "cloud" {
-        return (false, Some("Offline plan".to_string()));
-    }
-    let now = Utc::now().to_rfc3339();
-    if lic.expiry_date < now {
-        return (false, Some("License expired".to_string()));
-    }
-    (true, None)
+fn license_can_sync(_license: Option<License>) -> (bool, Option<String>) {
+    (false, Some("Cloud sync is disabled".to_string()))
 }
 
 pub fn init_db() -> Result<()> {
@@ -675,7 +695,20 @@ fn get_dashboard_data() -> Result<DashboardData, String> {
     Ok(DashboardData { total_sales, low_stock })
 }
 
+/// From `.env` → `VITE_API_BASE_URL`, embedded at `tauri build` / `tauri dev` when scripts load dotenv.
+fn api_base_url_from_env_build() -> String {
+    option_env!("VITE_API_BASE_URL")
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('/')
+        .to_string()
+}
+
 fn get_api_base_url(conn: &Connection) -> Result<String> {
+    let from_env = api_base_url_from_env_build();
+    if !from_env.is_empty() {
+        return Ok(from_env);
+    }
     let value: Option<String> = conn
         .query_row(
             "SELECT value FROM app_settings WHERE key = 'api_base_url'",
@@ -683,7 +716,11 @@ fn get_api_base_url(conn: &Connection) -> Result<String> {
             |row| row.get(0),
         )
         .optional()?;
-    Ok(value.unwrap_or_default())
+    Ok(value
+        .unwrap_or_default()
+        .trim()
+        .trim_end_matches('/')
+        .to_string())
 }
 
 fn hash_password(password: &str) -> String {
@@ -703,7 +740,7 @@ fn get_business_name(conn: &Connection) -> Result<String> {
     Ok(value.unwrap_or_else(|| "POS Pro".to_string()))
 }
 
-const LICENSE_VERIFY_URL: &str = "http://api.letscompare.pk/api/verify/license";
+const LICENSE_VERIFY_URL: &str = "http://api.letscompare.pk/api/pos/verify/license";
 
 fn verify_license_online(license_key: &str) -> Result<(), String> {
     let client = Client::builder()
@@ -963,16 +1000,21 @@ fn set_api_base_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn get_stored_api_base_url() -> Result<String, String> {
+    init_db().map_err(|e| e.to_string())?;
+    let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
+    get_api_base_url(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
 fn basic_license_check(key: &str) -> bool {
     let allowed = key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     allowed && key.len() >= 12
-}
-
-#[derive(Deserialize)]
-struct OnlineLicenseResponse {
-    plan_type: Option<String>,
-    expiry_date: Option<String>,
-    features: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -1101,35 +1143,12 @@ fn save_license_key(key: String) -> Result<License, String> {
     if !basic_license_check(&key) {
         return Err("Invalid license key format".to_string());
     }
+    verify_license_online(key.trim())?;
     let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
-    let api_base = get_api_base_url(&conn).map_err(|e| e.to_string())?;
 
-    let mut plan_type = "offline".to_string();
-    let mut expiry_date = "2099-12-31T00:00:00Z".to_string();
-    let mut features = json!({"sync": false}).to_string();
-
-    if !api_base.is_empty() {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(4))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let endpoint = format!("{}/api/license/validate", api_base.trim_end_matches('/'));
-        if let Ok(resp) = client.post(endpoint).json(&json!({ "key": key })).send() {
-            if resp.status().is_success() {
-                if let Ok(data) = resp.json::<OnlineLicenseResponse>() {
-                    if let Some(v) = data.plan_type {
-                        plan_type = v;
-                    }
-                    if let Some(v) = data.expiry_date {
-                        expiry_date = v;
-                    }
-                    if let Some(v) = data.features {
-                        features = v.to_string();
-                    }
-                }
-            }
-        }
-    }
+    let plan_type = "offline".to_string();
+    let expiry_date = "2099-12-31T00:00:00Z".to_string();
+    let features = json!({"sync": false}).to_string();
 
     let license = License {
         key: key.clone(),
@@ -1162,93 +1181,8 @@ fn get_license_info() -> Result<Option<License>, String> {
 fn perform_sync_once() -> Result<(), String> {
     init_db().map_err(|e| e.to_string())?;
     let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
-    let (can_sync, reason) = license_can_sync(get_active_license(&conn).map_err(|e| e.to_string())?);
-    if !can_sync {
-        update_sync_state(&conn, "Offline", None).map_err(|e| e.to_string())?;
-        return Err(reason.unwrap_or_else(|| "Sync disabled".to_string()));
-    }
-
-    let api_base = get_api_base_url(&conn).map_err(|e| e.to_string())?;
-    if api_base.is_empty() {
-        update_sync_state(&conn, "Offline", None).map_err(|e| e.to_string())?;
-        return Err("API base URL is not configured".to_string());
-    }
-
-    update_sync_state(&conn, "Syncing...", None).map_err(|e| e.to_string())?;
-
-    let mut products_stmt = conn
-        .prepare("SELECT uuid, name, brand, quantity, cost_price, sale_price, created_at, updated_at FROM products WHERE is_synced = 0")
-        .map_err(|e| e.to_string())?;
-    let products = products_stmt
-        .query_map([], |row| {
-            Ok(json!({
-                "uuid": row.get::<_, String>(0)?,
-                "name": row.get::<_, String>(1)?,
-                "brand": row.get::<_, Option<String>>(2)?,
-                "quantity": row.get::<_, i32>(3)?,
-                "cost_price": row.get::<_, f64>(4)?,
-                "sale_price": row.get::<_, f64>(5)?,
-                "created_at": row.get::<_, String>(6)?,
-                "updated_at": row.get::<_, String>(7)?,
-            }))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-
-    let mut sales_stmt = conn
-        .prepare("SELECT uuid, vehicle_number, customer_name, product_uuid, quantity_used, sale_price, created_at, updated_at FROM sales WHERE is_synced = 0")
-        .map_err(|e| e.to_string())?;
-    let sales = sales_stmt
-        .query_map([], |row| {
-            Ok(json!({
-                "uuid": row.get::<_, String>(0)?,
-                "vehicle_number": row.get::<_, String>(1)?,
-                "customer_name": row.get::<_, Option<String>>(2)?,
-                "product_uuid": row.get::<_, String>(3)?,
-                "quantity_used": row.get::<_, i32>(4)?,
-                "sale_price": row.get::<_, f64>(5)?,
-                "created_at": row.get::<_, String>(6)?,
-                "updated_at": row.get::<_, String>(7)?,
-            }))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-
-    let payload = json!({
-        "products": products,
-        "sales": sales,
-        "customers": []
-    });
-
-    let endpoint = format!("{}/api/sync", api_base.trim_end_matches('/'));
-    let client = Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let response = client
-        .post(endpoint)
-        .json(&payload)
-        .send()
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        update_sync_state(&conn, "Offline", None).map_err(|e| e.to_string())?;
-        return Err("Sync request failed".to_string());
-    }
-    let now = Utc::now().to_rfc3339();
-    conn.execute(
-        "UPDATE products SET is_synced = 1, synced_at = ?1 WHERE is_synced = 0",
-        params![now.clone()],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
-        "UPDATE sales SET is_synced = 1, synced_at = ?1 WHERE is_synced = 0",
-        params![now.clone()],
-    )
-    .map_err(|e| e.to_string())?;
-    update_sync_state(&conn, "Online", Some(now)).map_err(|e| e.to_string())?;
-    Ok(())
+    update_sync_state(&conn, "Disabled", None).map_err(|e| e.to_string())?;
+    Err("Cloud sync is disabled. Only license verification uses the network.".to_string())
 }
 
 #[tauri::command]
@@ -1279,37 +1213,110 @@ fn get_sync_status() -> Result<SyncStatus, String> {
 #[tauri::command]
 fn export_backup(target_path: String) -> Result<String, String> {
     init_db().map_err(|e| e.to_string())?;
-    let from = get_db_path();
-    let to = Path::new(&target_path);
-    if let Some(parent) = to.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let target = target_path.trim();
+    if target.is_empty() {
+        return Err("Choose a file path for the backup".to_string());
     }
-    fs::copy(&from, &target_path).map_err(|e| e.to_string())?;
-    Ok(target_path)
+    let to = Path::new(target);
+    if let Some(parent) = to.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    let main_path = get_db_path();
+    let mut src_conn = Connection::open(&main_path).map_err(|e| e.to_string())?;
+    let mut dst_conn = Connection::open(target).map_err(|e| e.to_string())?;
+    {
+        let backup = Backup::new(&mut src_conn, &mut dst_conn).map_err(|e| e.to_string())?;
+        backup
+            .run_to_completion(5, Duration::ZERO, None)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(target.to_string())
 }
 
 #[tauri::command]
 fn import_backup(source_path: String) -> Result<String, String> {
-    let from = Path::new(&source_path);
-    if !from.exists() {
+    let from = Path::new(source_path.trim());
+    if !from.exists() || !from.is_file() {
         return Err("Backup file not found".to_string());
     }
-    let to = get_db_path();
-    fs::copy(source_path, &to).map_err(|e| e.to_string())?;
+    let main_path = get_db_path();
+    let mut src_conn = Connection::open(from).map_err(|e| e.to_string())?;
+    let mut dst_conn = Connection::open(&main_path).map_err(|e| e.to_string())?;
+    {
+        let backup = Backup::new(&mut src_conn, &mut dst_conn).map_err(|e| e.to_string())?;
+        backup
+            .run_to_completion(5, Duration::ZERO, None)
+            .map_err(|e| e.to_string())?;
+    }
     init_db().map_err(|e| e.to_string())?;
-    Ok(to)
+    Ok(main_path)
 }
 
-fn start_sync_background_loop() {
-    thread::spawn(|| loop {
-        let _ = perform_sync_once();
-        thread::sleep(Duration::from_secs(180));
-    });
+fn get_backup_dir_from_settings(conn: &Connection) -> Result<String> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = 'backup_directory'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.unwrap_or_default())
+}
+
+#[tauri::command]
+fn get_backup_directory() -> Result<String, String> {
+    init_db().map_err(|e| e.to_string())?;
+    let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
+    get_backup_dir_from_settings(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_backup_directory(path: String) -> Result<(), String> {
+    init_db().map_err(|e| e.to_string())?;
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Choose a folder first".to_string());
+    }
+    let p = Path::new(trimmed);
+    if !p.is_dir() {
+        return Err("Path must be an existing folder".to_string());
+    }
+    let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES ('backup_directory', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![trimmed],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn export_backup_to_folder() -> Result<String, String> {
+    init_db().map_err(|e| e.to_string())?;
+    let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
+    let dir = get_backup_dir_from_settings(&conn).map_err(|e| e.to_string())?;
+    if dir.trim().is_empty() {
+        return Err("Set a backup folder first (License & backup)".to_string());
+    }
+    let folder = Path::new(dir.trim());
+    if !folder.is_dir() {
+        return Err("Backup folder no longer exists. Choose it again.".to_string());
+    }
+    let name = format!(
+        "pos-backup-{}.db",
+        Utc::now().format("%Y-%m-%d-%H%M%S")
+    );
+    let target = folder.join(name);
+    let target_str = target.to_string_lossy().into_owned();
+    export_backup(target_str.clone())?;
+    Ok(target_str)
 }
 
 pub fn run() {
     init_db().expect("Failed to initialize database");
-    start_sync_background_loop();
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_auth_state,
@@ -1336,11 +1343,16 @@ pub fn run() {
             save_license_key,
             get_license_info,
             set_api_base_url,
+            get_stored_api_base_url,
+            get_app_version,
             check_for_updates,
             sync_now,
             get_sync_status,
             export_backup,
-            import_backup
+            export_backup_to_folder,
+            import_backup,
+            get_backup_directory,
+            set_backup_directory
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

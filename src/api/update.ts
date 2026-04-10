@@ -10,3 +10,6 @@ export interface UpdateStatus {
 }
 
 export const checkForUpdates = () => invoke<UpdateStatus>('check_for_updates')
+
+/** Same version string baked into the desktop build (from Cargo). */
+export const getAppVersion = () => invoke<string>('get_app_version')

@@ -21,6 +21,12 @@
     "security": {
       "csp": null
     },
+    "allowlist": {
+      "dialog": {
+        "open": true,
+        "save": true
+      }
+    },
     "bundle": {
       "active": true,
       "identifier": "com.pos.app",
