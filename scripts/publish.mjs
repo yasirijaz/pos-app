@@ -13,11 +13,34 @@ function run(cmd, args, useShell = false) {
   return r.status ?? 1
 }
 
-/** @returns {string | null} `owner/repo` for github.com remotes, or from GITHUB_REPOSITORY */
+/** @returns {string | null} `owner/repo` from package.json repository.url */
+function repoFromPackageJson() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+    const url = pkg.repository?.url
+    if (!url || typeof url !== 'string') {
+      return null
+    }
+    const m = url.trim().match(/github\.com[:/]([^/]+)\/([^/.]+)/)
+    return m ? `${m[1]}/${m[2]}` : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Release target: GITHUB_REPOSITORY env, then package.json `repository.url`,
+ * then `git remote get-url origin`. Use package.json so releases go to pos-app
+ * even when origin still points at another fork.
+ */
 function resolveGithubRepo() {
   const fromEnv = process.env.GITHUB_REPOSITORY?.trim()
   if (fromEnv && fromEnv.includes('/')) {
     return fromEnv.replace(/^\/+|\/+$/g, '')
+  }
+  const fromPkg = repoFromPackageJson()
+  if (fromPkg) {
+    return fromPkg
   }
   const r = spawnSync('git', ['remote', 'get-url', 'origin'], {
     encoding: 'utf8',
@@ -32,6 +55,14 @@ function resolveGithubRepo() {
     return `${m[1]}/${m[2]}`
   }
   return null
+}
+
+function releaseRemoteUrl(ownerRepo) {
+  const [owner, name] = ownerRepo.split('/')
+  if (!owner || !name) {
+    return null
+  }
+  return `https://github.com/${owner}/${name}.git`
 }
 
 function tagExists(tag) {
@@ -106,9 +137,15 @@ function main() {
     console.log(`\nTag ${tag} already exists locally; using it.`)
   }
 
-  if (run('git', ['push', 'origin', tag]) !== 0) {
+  const pushUrl = releaseRemoteUrl(repo)
+  if (!pushUrl) {
+    console.error('\nInvalid repo slug for push.')
+    process.exit(1)
+  }
+  console.log(`\nPushing tag ${tag} to ${repo} ...`)
+  if (run('git', ['push', pushUrl, tag]) !== 0) {
     console.error(
-      `\nFailed to push tag ${tag}. If it already exists on the server with a different commit, delete or fix the tag on GitHub, then retry.`,
+      `\nFailed to push tag ${tag} to ${repo}. Ensure the repo exists, you have push access, and the default branch has been pushed at least once if the repo was empty.`,
     )
     process.exit(1)
   }

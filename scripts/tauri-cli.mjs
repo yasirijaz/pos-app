@@ -20,9 +20,14 @@ function runTauri(tauriArgs, extraEnv = {}) {
   })
 }
 
-/** Optional: set APP_UPDATE_REPO=owner/repo (or full GitHub URL) when building for update checks */
-function buildEnv() {
-  const updateRepo = process.env.APP_UPDATE_REPO?.trim()
+/** Baked into release builds; override with APP_UPDATE_REPO=owner/repo or full GitHub URL */
+const DEFAULT_UPDATE_REPO = 'https://github.com/yasirijaz/pos-app'
+
+function buildEnv(tauriArgs) {
+  const isBuild = tauriArgs[0] === 'build'
+  const updateRepo =
+    process.env.APP_UPDATE_REPO?.trim() ||
+    (isBuild ? DEFAULT_UPDATE_REPO : '')
   if (!updateRepo) {
     return {}
   }
@@ -30,7 +35,7 @@ function buildEnv() {
 }
 
 async function main() {
-  const code = await runTauri(args, buildEnv())
+  const code = await runTauri(args, buildEnv(args))
   process.exit(code)
 }
 
