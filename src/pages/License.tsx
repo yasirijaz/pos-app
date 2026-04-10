@@ -260,6 +260,12 @@ function LicensePage() {
         </p>
         <div className="list-item" style={{ marginBottom: '0.6rem' }}>
           <strong>Drive:</strong> {gdriveConnected ? 'Connected' : 'Not connected'}
+          {gdriveConnected ? (
+            <div className="muted" style={{ marginTop: '0.35rem' }}>
+              Backups are uploaded into a folder named <strong>POS backups</strong> on your Google Drive (created
+              automatically if needed).
+            </div>
+          ) : null}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
           {!gdriveConnected ? (

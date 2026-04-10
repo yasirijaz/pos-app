@@ -46,6 +46,11 @@ fn redirect_uri() -> String {
 const KEY_ACCESS: &str = "google_access_token";
 const KEY_REFRESH: &str = "google_refresh_token";
 const KEY_EXPIRY: &str = "google_token_expiry_unix";
+/// Cached Drive folder id for [`BACKUP_FOLDER_NAME`].
+const KEY_BACKUP_FOLDER_ID: &str = "google_drive_backup_folder_id";
+
+/// Top-level Drive folder where SQLite backups are stored (created if missing).
+const BACKUP_FOLDER_NAME: &str = "POS backups";
 
 #[derive(Serialize)]
 pub struct GoogleDriveStatus {
@@ -123,7 +128,7 @@ fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, String> {
 }
 
 fn clear_google_tokens(conn: &Connection) -> Result<(), String> {
-    for k in [KEY_ACCESS, KEY_REFRESH, KEY_EXPIRY] {
+    for k in [KEY_ACCESS, KEY_REFRESH, KEY_EXPIRY, KEY_BACKUP_FOLDER_ID] {
         conn.execute("DELETE FROM app_settings WHERE key = ?1", params![k])
             .map_err(|e| e.to_string())?;
     }
@@ -286,11 +291,112 @@ fn backup_db_to_vec() -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn upload_multipart(access_token: &str, filename: &str, file_bytes: &[u8]) -> Result<String, String> {
+fn save_backup_folder_id(conn: &Connection, id: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![KEY_BACKUP_FOLDER_ID, id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Finds or creates `BACKUP_FOLDER_NAME` under My Drive and caches its id.
+fn resolve_pos_backups_folder_id(access_token: &str, conn: &Connection) -> Result<String, String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    if let Some(cached) = get_setting(conn, KEY_BACKUP_FOLDER_ID)?
+        .filter(|s| !s.trim().is_empty())
+    {
+        let r = client
+            .get(format!(
+                "https://www.googleapis.com/drive/v3/files/{}",
+                cached.trim()
+            ))
+            .query(&[("fields", "id")])
+            .header(
+                "Authorization",
+                format!("Bearer {}", access_token),
+            )
+            .send()
+            .map_err(|e| e.to_string())?;
+        if r.status().is_success() {
+            return Ok(cached.trim().to_string());
+        }
+        conn.execute(
+            "DELETE FROM app_settings WHERE key = ?1",
+            params![KEY_BACKUP_FOLDER_ID],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    let q = format!(
+        "mimeType = 'application/vnd.google-apps.folder' and name = '{}' and trashed = false",
+        BACKUP_FOLDER_NAME.replace('\'', "\\'")
+    );
+    let list = client
+        .get("https://www.googleapis.com/drive/v3/files")
+        .query(&[("q", q.as_str()), ("fields", "files(id)"), ("pageSize", "5"), ("spaces", "drive")])
+        .header(
+            "Authorization",
+            format!("Bearer {}", access_token),
+        )
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !list.status().is_success() {
+        let t = list.text().unwrap_or_default();
+        return Err(format!("Drive list folders failed: {}", t));
+    }
+    let v: serde_json::Value = list.json().map_err(|e| e.to_string())?;
+    if let Some(arr) = v.get("files").and_then(|x| x.as_array()) {
+        if let Some(first) = arr.first().and_then(|f| f.get("id").and_then(|i| i.as_str())) {
+            save_backup_folder_id(conn, first)?;
+            return Ok(first.to_string());
+        }
+    }
+
+    let create_body = json!({
+        "name": BACKUP_FOLDER_NAME,
+        "mimeType": "application/vnd.google-apps.folder"
+    });
+    let created = client
+        .post("https://www.googleapis.com/drive/v3/files")
+        .query(&[("fields", "id")])
+        .header(
+            "Authorization",
+            format!("Bearer {}", access_token),
+        )
+        .header("Content-Type", "application/json; charset=UTF-8")
+        .json(&create_body)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !created.status().is_success() {
+        let t = created.text().unwrap_or_default();
+        return Err(format!("Drive create folder failed: {}", t));
+    }
+    let cv: serde_json::Value = created.json().map_err(|e| e.to_string())?;
+    let id = cv
+        .get("id")
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| "Drive did not return folder id".to_string())?;
+    save_backup_folder_id(conn, id)?;
+    Ok(id.to_string())
+}
+
+fn upload_multipart(
+    access_token: &str,
+    parent_folder_id: &str,
+    filename: &str,
+    file_bytes: &[u8],
+) -> Result<String, String> {
     let boundary = "pos_boundary_drive_upload";
     let meta = json!({
         "name": filename,
-        "mimeType": "application/x-sqlite3"
+        "mimeType": "application/x-sqlite3",
+        "parents": [parent_folder_id]
     });
     let mut body: Vec<u8> = Vec::new();
     body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
@@ -395,14 +501,15 @@ pub fn google_drive_backup_now() -> Result<String, String> {
     crate::init_db().map_err(|e| e.to_string())?;
     let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
     let access = ensure_valid_access_token(&conn)?;
+    let folder_id = resolve_pos_backups_folder_id(&access, &conn)?;
     let name = format!(
         "pos-backup-{}.db",
         Utc::now().format("%Y-%m-%d-%H%M%S")
     );
     let bytes = backup_db_to_vec()?;
-    let id = upload_multipart(&access, &name, &bytes)?;
+    let id = upload_multipart(&access, &folder_id, &name, &bytes)?;
     Ok(format!(
-        "Uploaded to Google Drive as “{}” (file id: {})",
-        name, id
+        "Uploaded to Google Drive folder “{}” as “{}” (file id: {})",
+        BACKUP_FOLDER_NAME, name, id
     ))
 }
