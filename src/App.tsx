@@ -12,6 +12,8 @@ import Profile from './pages/Profile'
 import { getSyncStatus, SyncStatus } from './api/sync'
 import AuthPage from './pages/AuthPage'
 import { AuthState, getAuthState, logout } from './api/auth'
+import { checkUpdate, installUpdate } from '@tauri-apps/api/updater'
+import { relaunch } from '@tauri-apps/api/process'
 import { checkForUpdates, getAppVersion, type UpdateStatus } from './api/update'
 
 type UpdateCheckState = {
@@ -26,6 +28,8 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [updateCheck, setUpdateCheck] = useState<UpdateCheckState | null>(null)
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
+  const [installingUpdate, setInstallingUpdate] = useState(false)
+  const [updateInstallMsg, setUpdateInstallMsg] = useState('')
   const currentTitle =
     location.pathname === '/'
       ? 'Dashboard'
@@ -95,9 +99,32 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
     }
   }
 
-  const handleDownloadUpdate = () => {
+  const handleOpenReleasePage = () => {
     if (downloadUrl) {
       window.open(downloadUrl, '_blank')
+    }
+  }
+
+  /** Uses Tauri’s signed updater (latest.json + .zip.sig on GitHub), not the browser. */
+  const handleInstallUpdate = async () => {
+    setUpdateInstallMsg('')
+    setInstallingUpdate(true)
+    try {
+      const { shouldUpdate } = await checkUpdate()
+      if (!shouldUpdate) {
+        setUpdateInstallMsg(
+          'No signed update is published for this build. Upload latest.json and the NSIS update bundle to the GitHub release, or open the release page to install manually.',
+        )
+        return
+      }
+      await installUpdate()
+      await relaunch()
+    } catch (e) {
+      setUpdateInstallMsg(
+        `${String(e)} — You can still open the release page and run the installer manually.`,
+      )
+    } finally {
+      setInstallingUpdate(false)
     }
   }
 
@@ -167,14 +194,30 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
             {updateCheck.error ? (
               <span className="pill danger">{updateCheck.error}</span>
             ) : null}
-            {downloadUrl ? (
+            {updateInstallMsg ? (
+              <span className="pill danger" style={{ maxWidth: '100%' }}>
+                {updateInstallMsg}
+              </span>
+            ) : null}
+            {updateCheck.status?.has_update ? (
               <button
                 type="button"
                 className="button"
                 style={{ width: 'auto', padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
-                onClick={handleDownloadUpdate}
+                onClick={handleInstallUpdate}
+                disabled={installingUpdate}
               >
-                Download update
+                {installingUpdate ? 'Installing update…' : 'Install update & restart'}
+              </button>
+            ) : null}
+            {downloadUrl ? (
+              <button
+                type="button"
+                className="button secondary"
+                style={{ width: 'auto', padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
+                onClick={handleOpenReleasePage}
+              >
+                Open release page (manual)
               </button>
             ) : null}
           </div>

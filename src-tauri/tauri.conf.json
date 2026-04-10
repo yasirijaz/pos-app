@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/schema.json",
   "package": {
     "productName": "pos",
-    "version": "0.1.0"
+    "version": "0.1.4"
   },
   "build": {
     "beforeBuildCommand": "npm run build",
@@ -25,11 +25,26 @@
       "dialog": {
         "open": true,
         "save": true
+      },
+      "process": {
+        "relaunch": true
+      }
+    },
+    "updater": {
+      "active": true,
+      "dialog": false,
+      "endpoints": [
+        "https://github.com/yasirijaz/pos-app/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIwQzJDODQ0QzUyODk1QjYKUldTMmxTakZSTWpDSU1KcW5NT3JBRExxcGQwWmhrRzlzVUYrSFI5QmtaL3BPcUdDNGRzcXVoakoK",
+      "windows": {
+        "installMode": "passive"
       }
     },
     "bundle": {
       "active": true,
       "identifier": "com.pos.app",
+      "targets": "all",
       "icon": [
         "icons/icon.ico"
       ]

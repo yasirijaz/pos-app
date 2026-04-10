@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -1009,7 +1010,7 @@ fn get_stored_api_base_url() -> Result<String, String> {
 
 #[tauri::command]
 fn get_app_version() -> String {
-    env!("CARGO_PKG_VERSION").to_string()
+    app_version_for_display()
 }
 
 fn basic_license_check(key: &str) -> bool {
@@ -1031,13 +1032,18 @@ fn parse_version_numbers(value: &str) -> Vec<i32> {
         .collect()
 }
 
-fn is_newer_version(current: &str, latest: &str) -> bool {
-    let mut current_parts = parse_version_numbers(current);
-    let mut latest_parts = parse_version_numbers(latest);
-    let max_len = current_parts.len().max(latest_parts.len());
-    current_parts.resize(max_len, 0);
-    latest_parts.resize(max_len, 0);
-    latest_parts > current_parts
+fn compare_semver(a: &str, b: &str) -> Ordering {
+    let mut pa = parse_version_numbers(a);
+    let mut pb = parse_version_numbers(b);
+    let max_len = pa.len().max(pb.len());
+    pa.resize(max_len, 0);
+    pb.resize(max_len, 0);
+    pa.cmp(&pb)
+}
+
+/// Set at compile time in `build.rs` from `../package.json` (`cargo:rustc-env=APP_RELEASE_VERSION`).
+fn app_version_for_display() -> String {
+    env!("APP_RELEASE_VERSION").to_string()
 }
 
 /// Accepts `owner/repo` or a GitHub repo URL; returns `owner/repo` for the REST API.
@@ -1066,7 +1072,7 @@ fn github_repo_slug(repo: &str) -> Option<String> {
 
 #[tauri::command]
 fn check_for_updates() -> Result<UpdateStatus, String> {
-    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let current_version = app_version_for_display();
     let repo = option_env!("APP_UPDATE_REPO").unwrap_or("").trim().to_string();
     if repo.is_empty() {
         return Ok(UpdateStatus {
@@ -1120,11 +1126,15 @@ fn check_for_updates() -> Result<UpdateStatus, String> {
     if latest_version.is_empty() {
         return Err("Latest release version is missing".to_string());
     }
-    let has_update = is_newer_version(&current_version, &latest_version);
-    let message = if has_update {
-        format!("Update available: v{}", latest_version)
-    } else {
-        "You are using the latest version".to_string()
+    let cmp = compare_semver(&current_version, &latest_version);
+    let has_update = cmp == Ordering::Less;
+    let message = match cmp {
+        Ordering::Less => format!("Update available: v{}", latest_version),
+        Ordering::Greater => format!(
+            "This app is v{} (newer than the latest GitHub release v{}).",
+            current_version, latest_version
+        ),
+        Ordering::Equal => "You are using the latest version".to_string(),
     };
 
     Ok(UpdateStatus {

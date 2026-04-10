@@ -1,6 +1,6 @@
 [package]
 name = "pos"
-version = "0.1.0"
+version = "0.1.4"
 edition = "2021"
 
 [features]
@@ -9,9 +9,10 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "1", features = [] }
+serde_json = "1.0"
 
 [dependencies]
-tauri = { version = "1", features = ["dialog-open", "dialog-save"] }
+tauri = { version = "1", features = ["dialog-open", "dialog-save", "updater", "process-relaunch"] }
 rusqlite = { version = "0.29", features = ["bundled", "backup"] }
 dirs = "5.0"
 uuid = { version = "1.0", features = ["v4"] }

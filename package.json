@@ -1,13 +1,14 @@
 {
   "name": "pos",
   "private": true,
-  "version": "0.0.2",
+  "version": "0.1.4",
   "type": "module",
   "scripts": {
     "build": "tsc && vite build",
     "dev": "vite",
     "lint": "eslint src --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
+    "sync-version": "node scripts/sync-version-from-package.mjs",
     "tauri": "node scripts/tauri-cli.mjs",
     "publish": "node scripts/publish.mjs"
   },

@@ -1,0 +1,11 @@
+{
+  "version": "0.1.4",
+  "notes": "pos v0.1.4",
+  "pub_date": "2026-04-10T04:02:19.978Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMmxTakZSTWpDSUd2T3JQcThSTUZKUTYzQm5YbXZGZjNpMjYzZE1qdU1oaVQrQ3B2SHRWOXlGTW5hdzV3Z2ZBVjN0dERCTHNlRG5LNk81Mm5QWlk4Sk1hTXdLTzZTVmdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzc1NzkzNzM4CWZpbGU6cG9zXzAuMS40X3g2NC1zZXR1cC5uc2lzLnppcAp6ZXk5bks2Y3BGbnZuMmZaMnVwME9oaVZBTEJEOEFiZ1FsQVYzU1Uya0pTQnhVNS8wQThnYWRzVmhpdTZUc2dhelJ4dnhNRWVDMEdUTEpUSkl0QzBDUT09Cg==",
+      "url": "https://github.com/yasirijaz/pos-app/releases/download/v0.1.4/pos_0.1.4_x64-setup.nsis.zip"
+    }
+  }
+}

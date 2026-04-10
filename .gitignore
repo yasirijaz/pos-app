@@ -11,6 +11,9 @@ dist
 src-tauri/target
 src-tauri/pos.db
 
+# Updater signing (never commit the private key)
+.tauri/pos.key
+
 # Local publish artifacts (GitHub Release hosts the MSI; do not commit installers)
 releases/*.msi
 

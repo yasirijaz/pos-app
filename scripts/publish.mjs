@@ -9,13 +9,65 @@ dotenv.config({ path: path.join(__dirname, '..', '.env') })
 
 const root = process.cwd()
 
-function run(cmd, args, useShell = false) {
+function run(cmd, args, useShell = false, extraEnv = {}) {
   const r = spawnSync(cmd, args, {
     stdio: 'inherit',
     shell: useShell,
     cwd: root,
+    env: { ...process.env, ...extraEnv },
   })
   return r.status ?? 1
+}
+
+/** Required for signed updater bundles (.nsis.zip + .sig). See .tauri/pos.key.pub in tauri.conf.json */
+function loadTauriSigningEnv() {
+  const keyPath = path.join(root, '.tauri', 'pos.key')
+  if (!fs.existsSync(keyPath)) {
+    console.error(
+      '\nMissing .tauri/pos.key — generate with:\n' +
+        '  npx @tauri-apps/cli signer generate -w .tauri/pos.key --ci -p YOUR_PASSWORD\n' +
+        'Then paste the public key from .tauri/pos.key.pub into src-tauri/tauri.conf.json → tauri.updater.pubkey\n',
+    )
+    process.exit(1)
+  }
+  return {
+    TAURI_PRIVATE_KEY: keyPath,
+    TAURI_KEY_PASSWORD: process.env.TAURI_KEY_PASSWORD ?? 'local-dev-only',
+  }
+}
+
+/**
+ * Tauri updater expects latest.json + NSIS .zip (not raw .exe) on the release.
+ * @returns {string} path to written latest.json
+ */
+function writeUpdaterManifest(repo, version, nsisZipFile) {
+  const nsisDir = path.dirname(nsisZipFile)
+  const baseName = path.basename(nsisZipFile)
+  const sigFile = path.join(nsisDir, `${baseName}.sig`)
+  if (!fs.existsSync(sigFile)) {
+    console.error(`Missing signature file: ${sigFile} (build with TAURI_PRIVATE_KEY set)`)
+    process.exit(1)
+  }
+  const signature = fs.readFileSync(sigFile, 'utf8').trim()
+  const tag = `v${version}`
+  const url = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${baseName}`
+  const manifest = {
+    version,
+    notes: `pos ${tag}`,
+    pub_date: new Date().toISOString(),
+    platforms: {
+      'windows-x86_64': {
+        signature,
+        url,
+      },
+    },
+  }
+  const outDir = path.join(root, 'releases')
+  fs.mkdirSync(outDir, { recursive: true })
+  const outPath = path.join(outDir, 'latest.json')
+  fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n')
+  console.log(`\nUpdater manifest: ${path.relative(root, outPath)}`)
+  return outPath
 }
 
 /** @returns {string | null} `owner/repo` from package.json repository.url */
@@ -76,7 +128,10 @@ function tagExists(tag) {
 }
 
 function main() {
-  if (run('npm', ['run', 'tauri', 'build'], process.platform === 'win32') !== 0) {
+  const signingEnv = loadTauriSigningEnv()
+  if (
+    run('npm', ['run', 'tauri', 'build'], process.platform === 'win32', signingEnv) !== 0
+  ) {
     process.exit(1)
   }
 
@@ -125,6 +180,21 @@ function main() {
   fs.copyFileSync(src, dest)
   console.log(`\nInstaller ready: ${path.relative(root, dest)}`)
 
+  const nsisDir = path.join(root, 'src-tauri', 'target', 'release', 'bundle', 'nsis')
+  const nsisZips = fs.existsSync(nsisDir)
+    ? fs.readdirSync(nsisDir).filter((f) => f.endsWith('.nsis.zip'))
+    : []
+  let latestJsonPath = null
+  if (nsisZips.length > 0) {
+    const sortedNsis = [...nsisZips].sort()
+    const nsisZip = path.join(nsisDir, sortedNsis[sortedNsis.length - 1])
+    latestJsonPath = writeUpdaterManifest(repo, version, nsisZip)
+  } else {
+    console.warn(
+      '\nNo NSIS update bundle (*.nsis.zip) found — auto-update will not work until you build with signing and upload latest.json.',
+    )
+  }
+
   const gitCheck = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], {
     cwd: root,
     stdio: 'pipe',
@@ -155,32 +225,30 @@ function main() {
     process.exit(1)
   }
 
-  const assetPath = path.resolve(dest)
+  const assetPaths = [path.resolve(dest)]
+  if (latestJsonPath && fs.existsSync(latestJsonPath)) {
+    assetPaths.push(path.resolve(latestJsonPath))
+  }
+  const nsisDirForUpload = path.join(root, 'src-tauri', 'target', 'release', 'bundle', 'nsis')
+  if (fs.existsSync(nsisDirForUpload)) {
+    for (const f of fs.readdirSync(nsisDirForUpload)) {
+      if (f.endsWith('.nsis.zip') || f.endsWith('.nsis.zip.sig')) {
+        assetPaths.push(path.join(nsisDirForUpload, f))
+      }
+    }
+  }
 
-  const createArgs = [
-    'release',
-    'create',
-    tag,
-    assetPath,
-    '--repo',
-    repo,
-    '--title',
-    `pos ${tag}`,
-    '--generate-notes',
-  ]
+  const createArgs = ['release', 'create', tag, ...assetPaths, '--repo', repo, '--title', `pos ${tag}`, '--generate-notes']
 
   let code = run('gh', createArgs)
   if (code !== 0) {
     console.log('\nTrying upload (release may already exist)...')
-    code = run('gh', [
-      'release',
-      'upload',
-      tag,
-      assetPath,
-      '--clobber',
-      '--repo',
-      repo,
-    ])
+    for (const p of assetPaths) {
+      code = run('gh', ['release', 'upload', tag, p, '--clobber', '--repo', repo])
+      if (code !== 0) {
+        break
+      }
+    }
   }
 
   if (code !== 0) {
