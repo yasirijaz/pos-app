@@ -2,6 +2,13 @@ import { useEffect, useState } from 'react'
 import { open, save } from '@tauri-apps/api/dialog'
 import { getLicenseInfo, LicenseInfo, saveLicenseKey } from '../api/license'
 import {
+  googleDriveBackupNow,
+  googleDriveConnect,
+  googleDriveDisconnect,
+  googleDriveGetStatus,
+  onGoogleDriveOAuthResult,
+} from '../api/gdrive'
+import {
   exportBackup,
   exportBackupToFolder,
   getBackupDirectory,
@@ -16,16 +23,37 @@ function LicensePage() {
   const [backupDir, setBackupDir] = useState('')
   const [license, setLicense] = useState<LicenseInfo | null>(null)
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
+  const [gdriveConnected, setGdriveConnected] = useState(false)
   const [message, setMessage] = useState('')
 
   const refresh = () => {
     getLicenseInfo().then(setLicense).catch(() => setLicense(null))
     getSyncStatus().then(setSyncStatus).catch(() => setSyncStatus(null))
     getBackupDirectory().then(setBackupDir).catch(() => setBackupDir(''))
+    googleDriveGetStatus()
+      .then((s) => setGdriveConnected(s.connected))
+      .catch(() => setGdriveConnected(false))
   }
 
   useEffect(() => {
     refresh()
+  }, [])
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined
+    void onGoogleDriveOAuthResult((r) => {
+      if (r.ok) {
+        void googleDriveGetStatus().then((s) => setGdriveConnected(s.connected))
+        setMessage('Google Drive connected. You can upload backups.')
+      } else {
+        setMessage(r.error ?? 'Google sign-in failed.')
+      }
+    }).then((fn) => {
+      unlisten = fn
+    })
+    return () => {
+      unlisten?.()
+    }
   }, [])
 
   const handleSaveLicense = async () => {
@@ -81,6 +109,35 @@ function LicensePage() {
       }
       await exportBackup(path)
       setMessage(`Backup saved: ${path}`)
+    } catch (error) {
+      setMessage(String(error))
+    }
+  }
+
+  const handleGdriveConnect = async () => {
+    try {
+      setMessage('Opening browser — complete sign-in there; this window stays responsive.')
+      await googleDriveConnect()
+    } catch (error) {
+      setMessage(String(error))
+    }
+  }
+
+  const handleGdriveDisconnect = async () => {
+    try {
+      await googleDriveDisconnect()
+      setGdriveConnected(false)
+      setMessage('Google Drive disconnected.')
+    } catch (error) {
+      setMessage(String(error))
+    }
+  }
+
+  const handleGdriveBackup = async () => {
+    try {
+      setMessage('Uploading backup…')
+      const msg = await googleDriveBackupNow()
+      setMessage(msg)
     } catch (error) {
       setMessage(String(error))
     }
@@ -191,6 +248,34 @@ function LicensePage() {
           <button className="button" style={{ width: 'auto' }} onClick={handleImport}>
             Import from backup…
           </button>
+        </div>
+        <h3 style={{ marginTop: '1.25rem' }}>Google Drive (optional)</h3>
+        <p className="muted" style={{ marginBottom: '0.6rem' }}>
+          Sign in with your Google account once. Tokens are stored locally. Use a <strong>Web application</strong>{' '}
+          OAuth client in Google Cloud → Credentials, and under <em>Authorized redirect URIs</em> add the URI{' '}
+          <strong>exactly</strong> as sent by the app (default: <code>http://127.0.0.1:8723</code> — no path;{' '}
+          <code>127.0.0.1</code> is not the same as <code>localhost</code>). If Google shows{' '}
+          <code>redirect_uri_mismatch</code>, copy the default into the console or set{' '}
+          <code>GOOGLE_OAUTH_REDIRECT_URI</code> in <code>.env</code> to match what you registered.
+        </p>
+        <div className="list-item" style={{ marginBottom: '0.6rem' }}>
+          <strong>Drive:</strong> {gdriveConnected ? 'Connected' : 'Not connected'}
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
+          {!gdriveConnected ? (
+            <button className="button secondary" style={{ width: 'auto' }} onClick={handleGdriveConnect}>
+              Connect Google Drive
+            </button>
+          ) : (
+            <>
+              <button className="button" style={{ width: 'auto' }} onClick={handleGdriveBackup}>
+                Backup to Google Drive
+              </button>
+              <button className="button secondary" style={{ width: 'auto' }} onClick={handleGdriveDisconnect}>
+                Disconnect
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

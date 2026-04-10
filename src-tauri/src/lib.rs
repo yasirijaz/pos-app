@@ -1,3 +1,5 @@
+mod google_drive;
+
 use chrono::Utc;
 use reqwest::blocking::Client;
 use rusqlite::backup::Backup;
@@ -107,7 +109,7 @@ fn app_storage_dir() -> PathBuf {
     dir
 }
 
-fn get_db_path() -> String {
+pub(crate) fn get_db_path() -> String {
     let dir = app_storage_dir();
     let _ = fs::create_dir_all(&dir);
     let new_path = dir.join("pos.db");
@@ -1325,7 +1327,20 @@ fn export_backup_to_folder() -> Result<String, String> {
     Ok(target_str)
 }
 
+fn load_dotenv_from_project_root() {
+    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+        let _ = dotenvy::from_path(root.join(".env"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let _ = dotenvy::from_path(dir.join(".env"));
+        }
+    }
+    let _ = dotenvy::dotenv();
+}
+
 pub fn run() {
+    load_dotenv_from_project_root();
     init_db().expect("Failed to initialize database");
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -1362,7 +1377,11 @@ pub fn run() {
             export_backup_to_folder,
             import_backup,
             get_backup_directory,
-            set_backup_directory
+            set_backup_directory,
+            google_drive::google_drive_get_status,
+            google_drive::google_drive_connect,
+            google_drive::google_drive_disconnect,
+            google_drive::google_drive_backup_now
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
