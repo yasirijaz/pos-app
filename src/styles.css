@@ -438,6 +438,59 @@ body {
   background: transparent;
 }
 
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .invoice-print-content,
+  .invoice-print-content * {
+    visibility: visible;
+  }
+
+  .invoice-print-content {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    margin: 0;
+    padding: 1rem;
+    border: 0;
+    border-top: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: #fff;
+    color: #000;
+  }
+
+  .invoice-print-content .list-item,
+  .invoice-print-content .invoice-summary {
+    background: #fff;
+    color: #000;
+    border-color: #d1d5db;
+  }
+
+  .invoice-print-content .table th,
+  .invoice-print-content .table td {
+    color: #000;
+    border-color: #d1d5db;
+  }
+
+  .invoice-print-content .muted,
+  .invoice-print-content .pill {
+    color: #374151;
+    background: transparent;
+    border-color: #d1d5db;
+  }
+
+  .print-hide {
+    display: none !important;
+  }
+}
+
 .auth-shell {
   min-height: 100vh;
   display: grid;

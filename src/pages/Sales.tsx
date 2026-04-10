@@ -166,6 +166,10 @@ function Sales() {
     setShowInvoiceModal(true)
   }
 
+  const handlePrintInvoice = () => {
+    window.print()
+  }
+
   return (
     <div className="grid">
       <div>
@@ -344,12 +348,13 @@ function Sales() {
       </div>
 
       {showInvoiceModal && selectedSale ? (
-        <div className="modal-overlay" onClick={() => setShowInvoiceModal(false)}>
-          <div className="modal-content invoice" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-overlay invoice-print-overlay" onClick={() => setShowInvoiceModal(false)}>
+          <div className="modal-content invoice invoice-print-content" onClick={(e) => e.stopPropagation()}>
             <div className="invoice-head">
               <h3>Sales Invoice</h3>
-              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }} className="print-hide">
                 <div className="pill info">Invoice #{selectedSale.id.slice(0, 8).toUpperCase()}</div>
+                <button className="button" style={{ width: 'auto' }} onClick={handlePrintInvoice}>Print</button>
                 <button className="button secondary" style={{ width: 'auto' }} onClick={() => setShowInvoiceModal(false)}>Close</button>
               </div>
             </div>
