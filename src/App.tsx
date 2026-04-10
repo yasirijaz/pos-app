@@ -22,6 +22,21 @@ type UpdateCheckState = {
   error?: string
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    promise
+      .then((value) => {
+        clearTimeout(timer)
+        resolve(value)
+      })
+      .catch((error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
+  })
+}
+
 function AppLayout({ businessName, onLogout }: { businessName: string; onLogout: () => void }) {
   const location = useLocation()
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
@@ -73,22 +88,43 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
     : 'Offline'
 
   const handleCheckUpdates = async () => {
+    if (checkingUpdates) return
     setCheckingUpdates(true)
     setUpdateCheck(null)
     setDownloadUrl(null)
+    setUpdateInstallMsg('')
     let version = ''
     try {
-      version = await getAppVersion()
+      version = await withTimeout(getAppVersion(), 4000, 'Version read')
       setUpdateCheck({ version })
-      const status = await checkForUpdates()
-      setUpdateCheck({ version, status })
-      setDownloadUrl(
-        status.has_update && status.release_url ? status.release_url : null,
-      )
+      try {
+        const status = await withTimeout(checkForUpdates(), 8000, 'GitHub update check')
+        setUpdateCheck({ version, status })
+        setDownloadUrl(
+          status.has_update && status.release_url ? status.release_url : null,
+        )
+      } catch (apiError) {
+        // Fallback: use Tauri's signed updater check if GitHub API is blocked.
+        const fallback = await withTimeout(checkUpdate(), 8000, 'Signed update check')
+        const status: UpdateStatus = {
+          enabled: true,
+          current_version: version,
+          latest_version: fallback.manifest?.version ?? null,
+          has_update: fallback.shouldUpdate,
+          release_url: null,
+          message: fallback.shouldUpdate
+            ? `Update available${fallback.manifest?.version ? `: v${fallback.manifest.version}` : ''} (signed updater).`
+            : 'No update available (signed updater).',
+        }
+        setUpdateCheck({ version, status })
+        setUpdateInstallMsg(
+          `GitHub API check failed (${String(apiError)}). Used signed updater fallback instead.`,
+        )
+      }
     } catch (error) {
       if (!version) {
         try {
-          version = await getAppVersion()
+          version = await withTimeout(getAppVersion(), 4000, 'Version read')
         } catch {
           version = ''
         }
