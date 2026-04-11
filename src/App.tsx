@@ -7,6 +7,7 @@ import AddSale from './pages/AddSale'
 import VehicleHistory from './pages/VehicleHistory'
 import Sales from './pages/Sales'
 import LicensePage from './pages/License'
+import Backups from './pages/Backups'
 import Brands from './pages/Brands'
 import Profile from './pages/Profile'
 import { getSyncStatus, SyncStatus } from './api/sync'
@@ -54,6 +55,8 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
       ? 'Sales'
       : location.pathname === '/brands'
       ? 'Brands'
+      : location.pathname === '/backups'
+      ? 'Backups'
       : location.pathname === '/license'
       ? 'License'
       : location.pathname === '/profile'
@@ -67,9 +70,10 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
     { to: '/products', label: 'Products' },
     { to: '/brands', label: 'Brands' },
     { to: '/sales', label: 'Sales' },
-    { to: '/license', label: 'License' },
     { to: '/profile', label: 'Profile' },
     { to: '/vehicle-history', label: 'Vehicle History' },
+    { to: '/backups', label: 'Backups' },
+    { to: '/license', label: 'License' },
   ]
 
   useEffect(() => {
@@ -302,6 +306,7 @@ function App() {
           <Route path="/brands" element={<Brands />} />
           <Route path="/sales" element={<Sales />} />
           <Route path="/license" element={<LicensePage />} />
+          <Route path="/backups" element={<Backups />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/add-sale" element={<AddSale />} />
           <Route path="/vehicle-history" element={<VehicleHistory />} />
