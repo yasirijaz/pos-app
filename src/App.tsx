@@ -1,5 +1,5 @@
 import { BrowserRouter as Router, Link, Outlet, Routes, Route, useLocation } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import appLogo from '../src-tauri/icons/logo.png'
 import Dashboard from './pages/Dashboard'
 import Products from './pages/Products'
@@ -38,6 +38,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   })
 }
 
+/** First check shortly after login so the UI can paint; then repeat on this interval. */
+const UPDATE_CHECK_INITIAL_DELAY_MS = 2500
+const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000
+
 function AppLayout({ businessName, onLogout }: { businessName: string; onLogout: () => void }) {
   const location = useLocation()
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
@@ -46,6 +50,7 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
   const [installingUpdate, setInstallingUpdate] = useState(false)
   const [updateInstallMsg, setUpdateInstallMsg] = useState('')
+  const updateCheckInFlight = useRef(false)
   const currentTitle =
     location.pathname === '/'
       ? 'Dashboard'
@@ -91,16 +96,24 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
       : 'Offline'
     : 'Offline'
 
-  const handleCheckUpdates = async () => {
-    if (checkingUpdates) return
-    setCheckingUpdates(true)
-    setUpdateCheck(null)
-    setDownloadUrl(null)
-    setUpdateInstallMsg('')
+  const runUpdateCheck = useCallback(async (mode: 'interactive' | 'background' = 'interactive') => {
+    if (updateCheckInFlight.current) return
+    updateCheckInFlight.current = true
+    const interactive = mode === 'interactive'
+    if (interactive) {
+      setCheckingUpdates(true)
+      setUpdateCheck(null)
+      setDownloadUrl(null)
+      setUpdateInstallMsg('')
+    }
     let version = ''
     try {
       version = await withTimeout(getAppVersion(), 4000, 'Version read')
-      setUpdateCheck({ version })
+      if (interactive) {
+        setUpdateCheck({ version })
+      } else {
+        setUpdateCheck((prev) => ({ ...prev, version }))
+      }
       try {
         const status = await withTimeout(checkForUpdates(), 8000, 'GitHub update check')
         setUpdateCheck({ version, status })
@@ -121,9 +134,11 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
             : 'No update available (signed updater).',
         }
         setUpdateCheck({ version, status })
-        setUpdateInstallMsg(
-          `GitHub API check failed (${String(apiError)}). Used signed updater fallback instead.`,
-        )
+        if (interactive) {
+          setUpdateInstallMsg(
+            `GitHub API check failed (${String(apiError)}). Used signed updater fallback instead.`,
+          )
+        }
       }
     } catch (error) {
       if (!version) {
@@ -133,11 +148,35 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
           version = ''
         }
       }
-      setUpdateCheck({ version, error: String(error) })
+      if (interactive) {
+        setUpdateCheck({ version, error: String(error) })
+      } else {
+        console.warn('Background update check failed:', error)
+      }
     } finally {
-      setCheckingUpdates(false)
+      updateCheckInFlight.current = false
+      if (interactive) {
+        setCheckingUpdates(false)
+      }
     }
+  }, [])
+
+  const handleCheckUpdates = () => {
+    void runUpdateCheck('interactive')
   }
+
+  useEffect(() => {
+    const initial = window.setTimeout(() => {
+      void runUpdateCheck('background')
+    }, UPDATE_CHECK_INITIAL_DELAY_MS)
+    const interval = window.setInterval(() => {
+      void runUpdateCheck('background')
+    }, UPDATE_CHECK_INTERVAL_MS)
+    return () => {
+      window.clearTimeout(initial)
+      window.clearInterval(interval)
+    }
+  }, [runUpdateCheck])
 
   const handleOpenReleasePage = () => {
     if (downloadUrl) {
