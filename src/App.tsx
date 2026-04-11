@@ -12,7 +12,7 @@ import Brands from './pages/Brands'
 import Profile from './pages/Profile'
 import { getSyncStatus, SyncStatus } from './api/sync'
 import AuthPage from './pages/AuthPage'
-import { AuthState, getAuthState, logout } from './api/auth'
+import { AuthState, getAuthState, logout, periodicLicenseCheck } from './api/auth'
 import { checkUpdate, installUpdate } from '@tauri-apps/api/updater'
 import { relaunch } from '@tauri-apps/api/process'
 import { checkForUpdates, getAppVersion, type UpdateStatus } from './api/update'
@@ -42,7 +42,19 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 const UPDATE_CHECK_INITIAL_DELAY_MS = 2500
 const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000
 
-function AppLayout({ businessName, onLogout }: { businessName: string; onLogout: () => void }) {
+/** ~twice per day: re-validate license + device binding with your API */
+const LICENSE_CHECK_INITIAL_DELAY_MS = 5000
+const LICENSE_CHECK_INTERVAL_MS = 12
+
+function AppLayout({
+  businessName,
+  onLogout,
+  onAuthRefresh,
+}: {
+  businessName: string
+  onLogout: () => void
+  onAuthRefresh: () => Promise<void>
+}) {
   const location = useLocation()
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
   const [checkingUpdates, setCheckingUpdates] = useState(false)
@@ -178,6 +190,28 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
     }
   }, [runUpdateCheck])
 
+  const runLicenseCheck = useCallback(async () => {
+    try {
+      await withTimeout(periodicLicenseCheck(), 25000, 'License verification')
+    } catch (e) {
+      console.warn('License check failed:', e)
+      await onAuthRefresh()
+    }
+  }, [onAuthRefresh])
+
+  useEffect(() => {
+    const initial = window.setTimeout(() => {
+      void runLicenseCheck()
+    }, LICENSE_CHECK_INITIAL_DELAY_MS)
+    const interval = window.setInterval(() => {
+      void runLicenseCheck()
+    }, LICENSE_CHECK_INTERVAL_MS)
+    return () => {
+      window.clearTimeout(initial)
+      window.clearInterval(interval)
+    }
+  }, [runLicenseCheck])
+
   const handleOpenReleasePage = () => {
     if (downloadUrl) {
       window.open(downloadUrl, '_blank')
@@ -310,14 +344,14 @@ function AppLayout({ businessName, onLogout }: { businessName: string; onLogout:
 function App() {
   const [authState, setAuthState] = useState<AuthState | null>(null)
 
-  const loadAuthState = async () => {
+  const loadAuthState = useCallback(async () => {
     try {
       const state = await getAuthState()
       setAuthState(state)
     } catch {
       setAuthState(null)
     }
-  }
+  }, [])
 
   useEffect(() => {
     loadAuthState()
@@ -339,7 +373,15 @@ function App() {
   return (
     <Router>
       <Routes>
-        <Route element={<AppLayout businessName={authState.business_name} onLogout={handleLogout} />}>
+        <Route
+          element={
+            <AppLayout
+              businessName={authState.business_name}
+              onLogout={handleLogout}
+              onAuthRefresh={loadAuthState}
+            />
+          }
+        >
           <Route path="/" element={<Dashboard />} />
           <Route path="/products" element={<Products />} />
           <Route path="/brands" element={<Brands />} />

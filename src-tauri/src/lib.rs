@@ -1,3 +1,4 @@
+mod device_id;
 mod google_drive;
 
 use chrono::Utc;
@@ -745,7 +746,9 @@ fn get_business_name(conn: &Connection) -> Result<String> {
 
 const LICENSE_VERIFY_URL: &str = "http://api.letscompare.pk/api/pos/verify/license";
 
+/// Sent on every license verification so the server can bind the key to this installation.
 fn verify_license_online(license_key: &str) -> Result<(), String> {
+    let device_id = device_id::stable_device_id();
     let client = Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
@@ -753,6 +756,10 @@ fn verify_license_online(license_key: &str) -> Result<(), String> {
     let body = json!({
         "license_key": license_key,
         "key": license_key,
+        "device_id": device_id,
+        "device_fingerprint": device_id,
+        "app": "pos",
+        "app_version": app_version_for_display(),
     });
     let response = client
         .post(LICENSE_VERIFY_URL)
@@ -798,6 +805,20 @@ fn verify_license_online(license_key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Clears activation, stored license row, and session. Used when the server rejects this device.
+fn revoke_license_and_logout(conn: &Connection) -> Result<(), String> {
+    conn.execute(
+        "UPDATE app_settings SET value = '0' WHERE key = 'license_activated'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM licenses", [])
+        .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM auth_session WHERE id = 1", [])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn is_license_activated(conn: &Connection) -> Result<bool> {
     let value: Option<String> = conn
         .query_row(
@@ -828,8 +849,12 @@ fn get_auth_state() -> Result<AuthState, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     let business_name = get_business_name(&conn).map_err(|e| e.to_string())?;
-    let requires_license_activation = users_count == 0
-        && !is_license_activated(&conn).map_err(|e| e.to_string())?;
+    let activated = is_license_activated(&conn).map_err(|e| e.to_string())?;
+    let has_license_row = get_active_license(&conn)
+        .map_err(|e| e.to_string())?
+        .is_some();
+    // Must be activated and have a stored key row for periodic device checks (older DBs may lack the row).
+    let requires_license_activation = !activated || !has_license_row;
     Ok(AuthState {
         needs_setup: users_count == 0,
         is_logged_in: users_count > 0 && session_user.is_some(),
@@ -852,6 +877,24 @@ fn activate_license(license_key: String) -> Result<(), String> {
         "INSERT INTO app_settings (key, value) VALUES ('license_activated', '1')
          ON CONFLICT(key) DO UPDATE SET value = '1'",
         [],
+    )
+    .map_err(|e| e.to_string())?;
+    let license = License {
+        key: key.to_string(),
+        plan_type: "offline".to_string(),
+        expiry_date: "2099-12-31T00:00:00Z".to_string(),
+        features: json!({"sync": false}).to_string(),
+    };
+    conn.execute(
+        "INSERT OR REPLACE INTO licenses (key, plan_type, expiry_date, features, validated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            license.key,
+            license.plan_type,
+            license.expiry_date,
+            license.features,
+            Utc::now().to_rfc3339()
+        ],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -912,6 +955,20 @@ fn setup_first_user(business_name: String, username: String, password: String) -
 fn login(username: String, password: String) -> Result<(), String> {
     init_db().map_err(|e| e.to_string())?;
     let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
+    if !is_license_activated(&conn).map_err(|e| e.to_string())? {
+        return Err(
+            "License is not active on this computer. Enter your license key on the activation screen."
+                .to_string(),
+        );
+    }
+    if get_active_license(&conn)
+        .map_err(|e| e.to_string())?
+        .is_none()
+    {
+        return Err(
+            "License data is missing. Enter your license key on the activation screen.".to_string(),
+        );
+    }
     let user = username.trim();
     let db_user: Option<(String, String)> = conn
         .query_row(
@@ -1149,6 +1206,38 @@ fn check_for_updates() -> Result<UpdateStatus, String> {
     })
 }
 
+/// Re-validates the stored license + device binding with your API (call from UI on a timer).
+#[tauri::command]
+fn periodic_license_check() -> Result<(), String> {
+    init_db().map_err(|e| e.to_string())?;
+    let conn = Connection::open(get_db_path()).map_err(|e| e.to_string())?;
+    if !is_license_activated(&conn).map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let Some(license) = get_active_license(&conn).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    if let Err(e) = verify_license_online(&license.key) {
+        revoke_license_and_logout(&conn)?;
+        return Err(format!(
+            "License is no longer valid for this computer: {}",
+            e
+        ));
+    }
+    conn.execute(
+        "INSERT INTO app_settings (key, value) VALUES ('license_last_verified_at', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![Utc::now().to_rfc3339()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_installation_device_id() -> Result<String, String> {
+    Ok(device_id::stable_device_id())
+}
+
 #[tauri::command]
 fn save_license_key(key: String) -> Result<License, String> {
     init_db().map_err(|e| e.to_string())?;
@@ -1370,6 +1459,8 @@ pub fn run() {
             set_api_base_url,
             get_stored_api_base_url,
             get_app_version,
+            get_installation_device_id,
+            periodic_license_check,
             check_for_updates,
             sync_now,
             get_sync_status,

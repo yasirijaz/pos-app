@@ -8,19 +8,17 @@ interface Props {
 }
 
 function AuthPage({ authState, onAuthed }: Props) {
-  const [showSetupAfterActivation, setShowSetupAfterActivation] = useState(false)
   const [licenseKey, setLicenseKey] = useState('')
   const [businessName, setBusinessName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
-  const isLicenseStep = authState.requires_license_activation && !showSetupAfterActivation
+  const isLicenseStep = authState.requires_license_activation
   const isSetupStep = !isLicenseStep && authState.needs_setup
 
   const handleActivateLicense = async () => {
     try {
       await activateLicense(licenseKey)
-      setShowSetupAfterActivation(true)
       setMessage('')
       await onAuthed()
     } catch (error) {
@@ -54,14 +52,18 @@ function AuthPage({ authState, onAuthed }: Props) {
         </div>
         <h2>
           {isLicenseStep
-            ? 'Activate License'
+            ? authState.needs_setup
+              ? 'Activate License'
+              : 'Verify License'
             : isSetupStep
             ? 'First Time Setup'
             : 'Login'}
         </h2>
         <p className="muted">
           {isLicenseStep
-            ? 'Enter your license key. It will be verified online before first-time setup.'
+            ? authState.needs_setup
+              ? 'Enter your license key. It is verified online and linked to this computer for future checks.'
+              : 'Your license must be verified again for this computer (e.g. after a reset or if it was revoked). Enter the same key you used before.'
             : isSetupStep
             ? 'Set business name, email, and password for first-time use.'
             : 'Enter your credentials to access the software.'}

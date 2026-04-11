@@ -2565,6 +2565,7 @@ dependencies = [
  "tauri-build",
  "urlencoding",
  "uuid",
+ "winreg 0.52.0",
 ]
 
 [[package]]

@@ -16,6 +16,12 @@ export const setupFirstUser = (businessName: string, username: string, password:
 export const login = (username: string, password: string) => invoke('login', { username, password })
 export const logout = () => invoke('logout')
 
+/** Re-checks license + device binding with the server (also used on a timer). */
+export const periodicLicenseCheck = () => invoke<void>('periodic_license_check')
+
+/** Stable device id sent with license requests (support / debugging). */
+export const getInstallationDeviceId = () => invoke<string>('get_installation_device_id')
+
 export interface ProfileInfo {
   business_name: string
   email: string
