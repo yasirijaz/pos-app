@@ -1,11 +1,11 @@
 {
-  "version": "0.1.7",
-  "notes": "pos v0.1.7",
-  "pub_date": "2026-04-10T13:30:43.197Z",
+  "version": "0.1.8",
+  "notes": "pos v0.1.8",
+  "pub_date": "2026-04-11T13:45:11.382Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMmxTakZSTWpDSUcxTERmL3IwczJFZE01cFF3cng5YUJITldGM3FsbGkwMGVudG9lSUZLbTlIazlzS0FVQURzTVFoRzJvYU9IOGdJdHRlYjJueW9LM1N2dWVBek1TUWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzc1ODI3ODQyCWZpbGU6cG9zXzAuMS43X3g2NC1zZXR1cC5uc2lzLnppcApSNk9YMzFoSk9Td1BvbHBoQk0wWTljdWY0bDNqalZOd043QytVOVB0alI3SWIyOVh2TEY3TEkwcWNvc2ZEN3NGY211R2FLM3V3cis0cXZhZmN6Qk1EUT09Cg==",
-      "url": "https://github.com/yasirijaz/pos-app/releases/download/v0.1.7/pos_0.1.7_x64-setup.nsis.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTMmxTakZSTWpDSUtoLy9URkc1WlBMQWpaWDhvd0xISTEyKzd3U0dETVo0dy85RmRJbnZkNzBtZ20ydEgreEpIVTVLTFJCZjcrSEJvWDBCQjczck5GWEdhelUvcUoxQ2dBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzc1OTE1MTEwCWZpbGU6cG9zXzAuMS44X3g2NC1zZXR1cC5uc2lzLnppcAphVGEyZFRHdjNENmRZcmxxdjFzSmNrZzU2R1d2SWNuQy8yTktzZkVhSE5jQzdicjBRSTQ2SDJ0cFFYYm53cEYzeWlldFNMQUZZeWhlZG16cXY0WG9Ddz09Cg==",
+      "url": "https://github.com/yasirijaz/pos-app/releases/download/v0.1.8/pos_0.1.8_x64-setup.nsis.zip"
     }
   }
 }
